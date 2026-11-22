@@ -9,6 +9,7 @@ import { RoonClient } from "./RoonClient.js";
 import { TransportService } from "./TransportService.js";
 
 import {readListenLater,changeListenLater} from './ListenLaterControl.js';
+import {currentAlbum,albumMetadata,albumLibraryStatus,ensureAlbum,resolveAlbum,playAlbum} from './AlbumDiscovery.js';
 
 class CurrentTrackMismatchError extends Error {}
 
@@ -23,6 +24,42 @@ export class LibraryControlService {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly roon: RoonClient, private readonly transport: TransportService) {}
   close() { const client = this.client; this.client = undefined; client?.close(); this.removability.clear(); }
+  albumStatus(zoneId:string) {
+    return this.exclusive(async()=>{
+      const client=await this.connection(),track=await this.current(client,zoneId);
+      const album=currentAlbum(client,zoneId);
+      return {zoneId,trackId:track.trackId,title:track.title,coreId:this.identity.split(':')[0],...albumMetadata(album),...await albumLibraryStatus(client,album)};
+    });
+  }
+  addAlbum(zoneId:string,expected:{trackId:string;title:string;album:string;albumId:string}) {
+    return this.exclusive(async()=>{
+      const client=await this.connection();
+      validateExpected(await this.current(client,zoneId),expected);
+      const check=()=>{
+        this.checkProfile(client);
+        const track=client.trackForZone(zoneId);if(!track)throw Error('Nothing playing.');validateExpected(track,expected);
+        if(albumMetadata(currentAlbum(client,zoneId)).albumId!==expected.albumId)throw Error('The album edition changed. Try again.');
+      };
+      check();
+      const album=await ensureAlbum(client,zoneId,check);
+      return {zoneId,coreId:this.identity.split(':')[0],...album,albumInLibrary:true};
+    });
+  }
+  playDiscoveredAlbum(zoneId:string,expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {
+    return this.exclusive(async()=>{
+      const client=await this.connection();this.checkProfile(client);
+      if(expected.coreId!==this.identity.split(':')[0])throw Error('This album belongs to a different Roon Core.');
+      const album=await resolveAlbum(client,expected);this.checkProfile(client);
+      return playAlbum(client,zoneId,album);
+    });
+  }
+  discoveredAlbum(expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {
+    return this.exclusive(async()=>{
+      const client=await this.connection();this.checkProfile(client);
+      if(expected.coreId!==this.identity.split(':')[0])throw Error('This album belongs to a different Roon Core.');
+      return {coreId:expected.coreId,...albumMetadata(await resolveAlbum(client,expected))};
+    });
+  }
   private exclusive<T>(run: () => Promise<T>): Promise<T> {
     const result = this.tail.then(run, run); this.tail = result.catch(() => {}); return result;
   }

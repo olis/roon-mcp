@@ -43,6 +43,25 @@ export class RoonMcpServer {
   }
 
   registerTools(): void {
+    this.server.registerTool('get_discovered_album',{
+      title:'Verify a saved discovery album edition',description:'Read-only resolution of an exact saved library album for Oliver. Rejects a changed Core, missing album or mismatched edition before playback preparation.',
+      inputSchema:{coreId:z.string().min(1).max(150),libraryAlbumId:z.string().min(1).max(150),album:z.string().min(1).max(1000),roonAlbumId:z.string().max(150),roonReleaseId:z.string().max(150)},
+      annotations:{readOnlyHint:true,destructiveHint:false},
+    },handle(expected=>this.libraryControls.discoveredAlbum(expected)));
+    this.server.registerTool('get_current_album',{
+      title:'Read the exact current album for discovery',description:'Read the current recording and exact album edition for Oliver. Does not save or add anything.',
+      inputSchema:{zoneId:z.string().min(1).max(150)},annotations:{readOnlyHint:true,destructiveHint:false},
+    },handle(({zoneId})=>this.libraryControls.albumStatus(zoneId)));
+    this.server.registerTool('add_current_album_to_library',{
+      title:'Add the complete current album to the Roon library',description:'Explicitly add the exact current album for Oliver, including when only one track was previously saved. Requires verified current album identity. Confirms all album tracks are saved; never retries a write.',
+      inputSchema:{zoneId:z.string().min(1).max(150),trackId:z.string().min(1).max(150),title:z.string().min(1).max(1000),album:z.string().min(1).max(1000),albumId:z.string().min(1).max(150)},
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
+    },handle(({zoneId,...expected})=>this.libraryControls.addAlbum(zoneId,expected)));
+    this.server.registerTool('play_discovered_album',{
+      title:'Play an exact saved album edition',description:'Start the saved library album in its original order in the explicit room. Checks Core and album edition identity. Replaces playback; does not add discoveries or change library membership.',
+      inputSchema:{zoneId:z.string().min(1).max(150),coreId:z.string().min(1).max(150),libraryAlbumId:z.string().min(1).max(150),album:z.string().min(1).max(1000),roonAlbumId:z.string().max(150),roonReleaseId:z.string().max(150)},
+      annotations:{readOnlyHint:false,destructiveHint:false},
+    },handle(({zoneId,...expected})=>this.libraryControls.playDiscoveredAlbum(zoneId,expected)));
     this.server.registerTool("get_release_date", {
       title:"Get Roon original release date",
       description:"Read original album release date and edition release date for the exact current recording through Roon's internal protocol. Dates have album scope; originalReleaseYear is null for compilations and missing original dates. Does not change playback or library data.",

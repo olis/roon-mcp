@@ -65,7 +65,7 @@ function readLockFile(path: string): LockFileContents | undefined {
  */
 export function acquireInstanceLock(
   path: string,
-  log?: (message: string) => void,
+  log?: (message: string, level?: "error") => void,
 ): LockAcquired | LockHeldByOther {
   const existing = readLockFile(path);
   if (existing && isProcessAlive(existing.pid)) {
@@ -82,7 +82,7 @@ export function acquireInstanceLock(
   } catch (e) {
     // Persistence problems shouldn't crash the server (matches configStore's
     // own fail-open behaviour) — just proceed without the safety net.
-    log?.(`failed to write instance lock at ${path}: ${String(e)}; proceeding without it`);
+    log?.(`failed to write instance lock at ${path}: ${String(e)}; proceeding without it`, "error");
   }
 
   return {

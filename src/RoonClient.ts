@@ -46,8 +46,8 @@ export interface RoonClientOptions {
   host?: string;
   /** WebSocket port of the Core's API when `host` is set (default 9330). */
   port?: number;
-  /** Optional sink for diagnostics; defaults to stderr so stdout stays MCP-clean. */
-  log?: (message: string) => void;
+  /** Optional diagnostics sink. By default only errors go to stderr. */
+  log?: (message: string, level?: "error") => void;
 }
 
 const DEFAULTS = {
@@ -69,7 +69,7 @@ const RECONNECT_DELAY_MS = 5_000;
 export class RoonClient {
   private readonly roon: RoonApi;
   private readonly status: RoonApiStatus;
-  private readonly log: (message: string) => void;
+  private readonly log: NonNullable<RoonClientOptions["log"]>;
   /**
    * Tracks `subscribe_zones` callbacks per paired Core. Read services pull
    * zone state from this registry's cache (when fresh) and wait on it after
@@ -101,7 +101,9 @@ export class RoonClient {
 
   constructor(options: RoonClientOptions = {}) {
     const cfg = { ...DEFAULTS, ...options };
-    this.log = options.log ?? ((m) => process.stderr.write(`[roon] ${m}\n`));
+    this.log = options.log ?? ((message, level) => {
+      if (level === "error") process.stderr.write(`[roon] ${message}\n`);
+    });
     this.directHost = options.host?.trim() || undefined;
     this.directPort = options.port ?? 9330;
 
@@ -112,6 +114,7 @@ export class RoonClient {
       publisher: cfg.publisher,
       email: cfg.email,
       website: cfg.website,
+      log_level: "none",
       core_paired: (core) => this.onCorePaired(core),
       core_unpaired: (core) => this.onCoreUnpaired(core),
     });
@@ -124,7 +127,7 @@ export class RoonClient {
     // (pairing token plus any service settings) to one fixed file, and the
     // default get/set_persisted_state read these lazily so this is sufficient.
     const configPath = cfg.configPath ?? resolveConfigPath();
-    const store = createConfigStore(configPath, this.log);
+    const store = createConfigStore(configPath, (message) => this.log(message, "error"));
     this.roon.load_config = ((key: string) => store.load(key)) as RoonApi["load_config"];
     this.roon.save_config = (key: string, value: unknown) => store.save(key, value);
     this.log(`pairing state persisted at ${configPath}`);
@@ -147,6 +150,7 @@ export class RoonClient {
       this.log(
         `another roon-mcp instance (pid ${lock.ownerPid}, started ${lock.ownerStartedAt}) ` +
           `already holds the Core pairing lock at ${this.lockPath}; not starting discovery`,
+        "error",
       );
       this.status.set_status(`Blocked: pid ${lock.ownerPid} holds the Core pairing lock`, true);
       this.rejectWaiters(this.lockConflictError());

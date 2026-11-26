@@ -69,5 +69,4 @@ export async function ensureOliverProfile(browse: BrowseSessionManager): Promise
   if (!isSelected(findOliver(await openProfiles()))) {
     fail('Roon did not confirm profile "Oliver" as selected.');
   }
-  process.stderr.write('[roon] Profile "Oliver" selected and verified.\n');
 }

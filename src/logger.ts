@@ -1,17 +1,13 @@
 // Structured, per-call logging for Roon API calls (Milestone 5 hardening).
 //
 // stdout is reserved for the MCP JSON-RPC stream, so every diagnostic line goes
-// to stderr. Each Roon API call (browse / load / get_zones / change_settings)
-// is wrapped in `call(...)`, which emits one compact JSON line on completion —
-// success or failure — including the elapsed time. Retries therefore show up
-// naturally as repeated lines for the same op.
+// to stderr. Each Roon API call is wrapped in `call(...)`, which logs failures
+// and can also log a compact summary of successful calls.
 
 export interface RoonCallLogger {
   /**
-   * Time and log a single Roon API call. Emits one structured line when `fn`
-   * settles (level `info` on success, `error` on rejection) and then
-   * returns/rethrows `fn`'s result unchanged — so callers' error codes are
-   * preserved for downstream retry/skip logic.
+   * Time a single Roon API call and return or rethrow its result unchanged.
+   * Rejections are logged at error level. Success logging is optional.
    *
    * @param op        Short operation name, e.g. "browse" or "get_zones".
    * @param params    Request parameters, logged as-is (Roon browse params hold
@@ -34,26 +30,26 @@ export const silentLogger: RoonCallLogger = {
 };
 
 /**
- * Logger that writes one `[roon-call] {json}` line per call to stderr (or any
- * injected sink, for tests). Undefined fields are dropped to keep lines compact.
+ * Writes compact `[roon-call] {json}` lines to stderr or an injected sink.
  */
 export function createStderrLogger(
   sink: (line: string) => void = (line) => void process.stderr.write(line),
+  logSuccess = false,
 ): RoonCallLogger {
   return {
     async call(op, params, fn, summarize) {
       const started = Date.now();
       try {
         const result = await fn();
-        sink(
-          format({
+        if (logSuccess) {
+          sink(format({
             lvl: "info",
             op,
             ms: Date.now() - started,
             params,
-            result: summarize ? summarize(result) : undefined,
-          }),
-        );
+            result: summarize?.(result),
+          }));
+        }
         return result;
       } catch (err) {
         const e = err as { code?: unknown; message?: unknown };
@@ -84,12 +80,8 @@ function format(record: Record<string, unknown>): string {
 }
 
 /**
- * Route every console output method (including `error`) to `sink` — stderr by
- * default. On a stdio MCP server stdout is reserved for the JSON-RPC stream, so
- * any library (node-roon-api) logging via `console.*` must not reach it.
- * `console.error` was previously left on its default, which happens to write to
- * stderr too, but routing it explicitly keeps a single chokepoint and uniform
- * formatting (issue #15). Returns a restore function so tests can reset it.
+ * Keep library console chatter off the MCP stdout stream and forward only
+ * console errors to stderr. Returns a restore function for tests.
  */
 export function redirectConsoleToStderr(
   sink: (line: string) => void = (line) => void process.stderr.write(line),
@@ -101,12 +93,12 @@ export function redirectConsoleToStderr(
     warn: console.warn.bind(console),
     error: console.error.bind(console),
   };
-  const write = (...args: unknown[]) => sink(`${args.map(String).join(" ")}\n`);
-  console.log = write;
-  console.info = write;
-  console.debug = write;
-  console.warn = write;
-  console.error = write;
+  const discard = () => {};
+  console.log = discard;
+  console.info = discard;
+  console.debug = discard;
+  console.warn = discard;
+  console.error = (...args: unknown[]) => sink(`${args.map(String).join(" ")}\n`);
   return () => {
     console.log = original.log;
     console.info = original.info;

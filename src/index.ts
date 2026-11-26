@@ -12,14 +12,11 @@ import { TransportService } from "./TransportService.js";
 import { ZoneService } from "./ZoneService.js";
 import { createStderrLogger, redirectConsoleToStderr } from "./logger.js";
 
-// node-roon-api logs discovery chatter via console.log. On a stdio MCP server
-// stdout is reserved for JSON-RPC, so route all console output — including
-// console.error — to stderr.
+// Reserve stdout for JSON-RPC and stderr for errors.
 redirectConsoleToStderr();
 
 async function main(): Promise<void> {
-  // One structured logger shared across services; emits [roon-call] lines to
-  // stderr so stdout stays reserved for the MCP JSON-RPC stream.
+  // Share structured error logging across Roon services.
   const logger = createStderrLogger();
   // ROON_HOST switches from SOOD multicast discovery to a direct Core
   // connection (handy on VLANs/VPNs/containers); ROON_PORT overrides the

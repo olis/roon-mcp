@@ -3,9 +3,9 @@ import { test } from "node:test";
 
 import { createStderrLogger, redirectConsoleToStderr, silentLogger } from "./logger.js";
 
-function captureLogger() {
+function captureLogger(logSuccess = false) {
   const lines: string[] = [];
-  return { logger: createStderrLogger((l) => lines.push(l)), lines };
+  return { logger: createStderrLogger((l) => lines.push(l), logSuccess), lines };
 }
 
 /** Parse the JSON payload out of a `[roon-call] {json}\n` line. */
@@ -15,7 +15,7 @@ function parse(line: string): Record<string, unknown> {
 }
 
 test("logs one info line with op, params, summary and timing on success", async () => {
-  const { logger, lines } = captureLogger();
+  const { logger, lines } = captureLogger(true);
 
   const result = await logger.call(
     "browse",
@@ -54,10 +54,19 @@ test("logs an error line and rethrows the original error", async () => {
 });
 
 test("omits the result field when no summarizer is given", async () => {
-  const { logger, lines } = captureLogger();
+  const { logger, lines } = captureLogger(true);
   await logger.call("get_zones", {}, async () => ({ zones: [] }));
   const rec = parse(lines[0]!);
   assert.ok(!("result" in rec));
+});
+
+test("default stderr logger skips successful calls and their summaries", async () => {
+  const { logger, lines } = captureLogger();
+  const zones = { zones: [] };
+  assert.equal(await logger.call("get_zones", {}, async () => zones, () => {
+    assert.fail("a skipped log does not need a summary");
+  }), zones);
+  assert.deepEqual(lines, []);
 });
 
 test("silentLogger runs the call but emits nothing", async () => {
@@ -70,14 +79,16 @@ test("silentLogger runs the call but emits nothing", async () => {
   assert.equal(out, 7);
 });
 
-test("redirectConsoleToStderr routes console.error (and friends) to the sink (issue #15)", () => {
+test("redirectConsoleToStderr forwards console errors and drops lower levels", () => {
   const lines: string[] = [];
   const restore = redirectConsoleToStderr((l) => lines.push(l));
   try {
     console.error("kaboom", 42);
     console.log("hello");
-    assert.ok(lines.some((l) => l === "kaboom 42\n"), `error line missing: ${JSON.stringify(lines)}`);
-    assert.ok(lines.some((l) => l === "hello\n"), `log line missing: ${JSON.stringify(lines)}`);
+    console.info("info");
+    console.debug("debug");
+    console.warn("warning");
+    assert.deepEqual(lines, ["kaboom 42\n"]);
   } finally {
     restore();
   }

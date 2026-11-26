@@ -15,10 +15,11 @@ function fixture() {
  const queue=obj(2n,'Queue',{'Queue::CurrentItemIndex':1});
  const zone=obj(1n,'Zone',{'Zone::Queue':{$ref:queue.oid},'Zone::NowPlaying':{$ref:playing.oid}});
  let entries=[past,playing,old1,old2],writes=0,confirm=true;
+ let onRead=()=>{};
  const removed:bigint[][]=[];
  graph.decodeReturnList=()=>entries.map(item=>({$ref:item.oid}));
  const client={graph,zoneObject:()=>zone,remoting:{
-  callMethod:async()=>({success:true,payload:Buffer.alloc(0)}),
+  callMethod:async()=>{onRead();return {success:true,payload:Buffer.alloc(0)};},
   callMethodNoReply:(_oid:bigint,method:string,args:Buffer)=>{
    writes++;assert.match(method,/Queue::RemoveItems/);
    const reader=new BinaryReader(args);assert.equal(reader.flexInt(),reader.remaining);
@@ -29,6 +30,8 @@ function fixture() {
  }};
  const insert=async()=>{entries.splice(2,0,new1);return {ok:true,zoneId:'room',queued:1,skipped:[]};};
  return {client:client as unknown as RoonLibraryClient,queue,zone,insert,removed,entries:()=>entries,writes:()=>writes,
+  onRead:(run:()=>void)=>{onRead=run;},
+  trimHistory:()=>{entries.shift();},
   noConfirm:()=>{confirm=false;},advance:()=>{zone.fields['Zone::NowPlaying']={$ref:old1.oid};queue.fields['Queue::CurrentItemIndex']=entries.findIndex(item=>item.oid===old1.oid);}};
 }
 
@@ -50,4 +53,39 @@ test('a song that advances naturally during insertion is never removed',async()=
 });
 test('unconfirmed removal fails without retrying the mutation',async()=>{
  const f=fixture();f.noConfirm();await assert.rejects(replaceUpcoming(f.client,'room',f.insert),/did not confirm/);assert.equal(f.writes(),1);
+});
+
+test('full-queue history trimming waits for the pushed current index without reinserting',async()=>{
+ const f=fixture();let reads=0,insertions=0;
+ f.onRead(()=>{
+  reads++;
+  if(reads===3)f.queue.fields['Queue::CurrentItemIndex']=0;
+ });
+ const result=await replaceUpcoming(f.client,'room',async()=>{
+  insertions++;const result=await f.insert();f.trimHistory();return result;
+ });
+ assert.equal(insertions,1);assert.equal(result.removed,2);
+ assert.deepEqual(f.entries().map(x=>x.oid),[11n,14n]);
+ assert.equal(f.writes(),1);
+});
+test('handover waits for insertion visibility before removing the old mix',async()=>{
+ const f=fixture();let reads=0;
+ f.onRead(()=>{if(++reads===3){assert.equal(f.writes(),0);void f.insert();}});
+ const result=await replaceUpcoming(f.client,'room',async()=>({ok:true,zoneId:'room',queued:1,skipped:[]}));
+ assert.equal(result.removed,2);assert.equal(f.writes(),1);
+ assert.deepEqual(f.entries().map(x=>x.oid),[10n,11n,14n]);
+});
+test('delayed removal confirmation rereads but never repeats removal',async()=>{
+ const f=fixture();let reads=0;
+ f.noConfirm();
+ f.onRead(()=>{if(++reads===4)f.entries().splice(3,2);});
+ const result=await replaceUpcoming(f.client,'room',f.insert);
+ assert.equal(result.removed,2);assert.equal(f.writes(),1);
+});
+test('queue replacement during insertion fails without removing anything',async()=>{
+ const f=fixture();
+ await assert.rejects(replaceUpcoming(f.client,'room',async()=>{
+  const result=await f.insert();f.zone.fields['Zone::Queue']={$ref:999n};return result;
+ }),/active queue changed/);
+ assert.equal(f.writes(),0);
 });

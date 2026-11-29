@@ -47,10 +47,12 @@ export class LibraryControlService {
   }
   playDiscoveredAlbum(zoneId:string,expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {
     return this.exclusive(async()=>{
+      // Room transfers and regrouping can leave a long-lived remoting graph stale.
+      this.close();
       const client=await this.connection();this.checkProfile(client);
       if(expected.coreId!==this.identity.split(':')[0])throw Error('This album belongs to a different Roon Core.');
       const album=await resolveAlbum(client,expected);this.checkProfile(client);
-      return playAlbum(client,zoneId,album);
+      return playAlbum(client,zoneId,album,()=>this.transport.getNowPlaying(zoneId));
     });
   }
   discoveredAlbum(expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {

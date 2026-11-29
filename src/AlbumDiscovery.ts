@@ -3,6 +3,7 @@ import type {RoonLibraryClient} from 'roon-library-controls';
 import {Arg,buildArgs} from 'roon-library-controls/dist/src/args.js';
 import {field,PropertyType,type ObjectGraph,type RoonObject} from 'roon-library-controls/dist/src/graph.js';
 import type {RemotingClient} from 'roon-library-controls/dist/src/remoting.js';
+import type {NowPlayingInfo} from './types.js';
 
 type Internal={graph:ObjectGraph;remoting:RemotingClient;trackObject(zone:string):RoonObject|undefined;zoneObject(zone:string):RoonObject|undefined;serviceOid(name:string):bigint|undefined;profileObject():RoonObject|undefined;profileSooid():Buffer|undefined};
 const ADD='Sooloos.Broker.Api.Library::AddToLibrary(Sooloos.Broker.Api.Profile, Sooloos.Broker.Api.AlbumBase)';
@@ -77,9 +78,15 @@ export async function resolveAlbum(client:RoonLibraryClient,expected:{libraryAlb
  if(actual.libraryAlbumId!==expected.libraryAlbumId||actual.album!==expected.album||actual.roonAlbumId!==expected.roonAlbumId||actual.roonReleaseId!==expected.roonReleaseId)throw Error('The saved album edition no longer matches Roon. Discover it again.');
  return album;
 }
-export async function playAlbum(client:RoonLibraryClient,zone:string,album:RoonObject){
+export async function playAlbum(
+ client:RoonLibraryClient,zone:string,album:RoonObject,
+ readPlayback:()=>Promise<Pick<NowPlayingInfo,'state'|'title'>>,
+){
  const internal=client as unknown as Internal,target=internal.zoneObject(zone),transport=internal.serviceOid('Transport'),profile=internal.profileSooid();
  if(!target||transport===undefined||!profile)throw Error('The selected Roon room is unavailable.');
+ const nowPlayingId=()=>id(field(internal.graph.deref(field(internal.zoneObject(zone),'NowPlaying')),'TransportItemId'));
+ const previousItem=nowPlayingId();
+ const expected=albumMetadata(album);
  const type='Sooloos.Broker.Api.PlayParameters';
  const parameters=internal.remoting.struct(type,[
   {name:'Sooloos.Broker.Api.PlayPriority '+type+'::Priority',propType:PropertyType.Enum,value:buildArgs([Arg.enum(0)])},
@@ -94,5 +101,23 @@ export async function playAlbum(client:RoonLibraryClient,zone:string,album:RoonO
  if(!result.success)throw Error('Roon did not confirm album playback. Check the room before trying again.');
  const feedback=internal.graph.decodeReturnValue(result.payload) as {$type:string;[key:string]:unknown};
  if(!feedback?.$type?.endsWith('.PlayFeedback')||field(feedback,'Action')!==1||!Number(field(feedback,'ItemCount')))throw Error('Roon did not confirm playable album tracks. Check the room before trying again.');
- return {ok:true,zoneId:zone,album:albumMetadata(album).album};
+ // PlayFeedback can acknowledge a playable album while the room keeps its old queue.
+ const deadline=Date.now()+3000;
+ do {
+  const item=nowPlayingId();
+  const track=internal.trackObject(zone);
+  const playingAlbum=internal.graph.deref(field(track,'Album'));
+  if(item&&item!==previousItem&&playingAlbum){
+   const current=albumMetadata(playingAlbum);
+   if(current.libraryAlbumId===expected.libraryAlbumId&&current.roonAlbumId===expected.roonAlbumId&&current.roonReleaseId===expected.roonReleaseId){
+    const playback=await readPlayback();
+    const title=String(field(track,'Title')||'');
+    if(playback.state==='playing'&&playback.title?.normalize('NFKC')===title.normalize('NFKC')&&nowPlayingId()===item){
+     return {ok:true,zoneId:zone,album:expected.album};
+    }
+   }
+  }
+  await delay(100);
+ }while(Date.now()<deadline);
+ throw Error('Roon did not start the saved album in this room. Check the room before trying again.');
 }

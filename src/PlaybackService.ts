@@ -4,8 +4,8 @@ import { BrowseSessionManager } from "./BrowseSessionManager.js";
 import { RoonClient } from "./RoonClient.js";
 import { silentLogger, type RoonCallLogger } from "./logger.js";
 import { resolveStation } from "./RadioService.js";
-import { isRadioLocator, type RadioLocator, hierarchyForLocator } from "./locator.js";
-import { SearchNavigator, isSelectable, normalize, requireLocator } from "./SearchNavigator.js";
+import { isRadioLocator, type Locator, type RadioLocator, hierarchyForLocator } from "./locator.js";
+import { isSelectable, normalize, requireLocator } from "./SearchNavigator.js";
 import { findZone, fingerprintFor, ZoneSubscription } from "./ZoneSubscription.js";
 import { TrackExpansionService } from "./TrackExpansionService.js";
 import { nowPlayingLine, ZoneService } from "./ZoneService.js";
@@ -53,7 +53,8 @@ function isActionItem(item: BrowseItem): boolean {
 
 /** Pick the best-matching action by label preference (exact, then prefix). */
 function pickAction(items: BrowseItem[], labels: string[]): BrowseItem | null {
-  const actions = items.filter(isActionItem);
+  // Roon's "from here" actions also include subsequent tracks in the list.
+  const actions = items.filter((item) => isActionItem(item) && !/\bfrom here\b/.test(normalize(item.title)));
 
   for (const label of labels) {
     const hit = actions.find((a) => normalize(a.title) === label);
@@ -68,17 +69,13 @@ function pickAction(items: BrowseItem[], labels: string[]): BrowseItem | null {
 
 /** Executes Browse actions that build and start queues. */
 export class PlaybackService {
-  private readonly navigator: SearchNavigator;
-
   constructor(
     private readonly browse: BrowseSessionManager,
     private readonly zones: ZoneService,
     private readonly roon: RoonClient,
     private readonly tracks: TrackExpansionService,
     private readonly logger: RoonCallLogger = silentLogger,
-  ) {
-    this.navigator = new SearchNavigator(browse);
-  }
+  ) {}
 
   /** Start a single search candidate playing immediately in the target zone. */
   async playNow(input: PlayNowInput): Promise<PlaybackResult> {
@@ -113,7 +110,7 @@ export class PlaybackService {
   }
 
   private async performPlayNow(
-    loc: Parameters<SearchNavigator["openItem"]>[0],
+    loc: Locator,
     zoneId: string,
     shuffle: boolean,
     addToQueue: boolean = false,
@@ -123,7 +120,7 @@ export class PlaybackService {
     const hierarchy = hierarchyForLocator(loc);
 
     // 1. Re-navigate to a live key for the located item and open it.
-    const opened = await this.navigator.openItem(loc);
+    const opened = await this.tracks.openTrackForPlayback(loc);
     if (opened.action === "message") {
       throw new RoonMcpError(
         "NO_PLAY_ACTION",
@@ -339,12 +336,7 @@ export class PlaybackService {
       const loc = requireLocator(itemKey);
       if (isRadioLocator(loc)) return { ok: false, reason: "Use play_now for live radio stations; they cannot be queued as tracks." };
       const hierarchy = hierarchyForLocator(loc);
-      // A track locator (t set) resolves through the track list; an item
-      // locator opens the candidate directly.
-      const opened =
-        loc.t !== undefined
-          ? await this.tracks.openTrackForPlayback(loc)
-          : await this.navigator.openItem(loc);
+      const opened = await this.tracks.openTrackForPlayback(loc);
       if (opened.action === "message") {
         return { ok: false, reason: opened.message ?? "Item is not playable." };
       }

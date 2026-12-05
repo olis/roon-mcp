@@ -276,6 +276,55 @@ test("actions nested under an action_list container are found", async () => {
   assert.equal(browse.invocations[0]?.itemKey, "act:play");
 });
 
+test("play_now uses the selected album track for immediate play, append and insert", async () => {
+  const { svc, browse } = build(
+    {
+      album: [
+        { title: "Play Album", item_key: "album-menu", hint: "action_list" },
+        { title: "1. First song", item_key: "first", hint: "action_list" },
+        { title: "2. Selected song", item_key: "selected", hint: "action_list" },
+      ],
+    },
+    ["album-play", "album-queue", "album-next", "first-play", "play", "queue", "next"],
+    {
+      drills: {
+        "album-menu": [action("Play Now", "album-play"), action("Add to Queue", "album-queue"),
+          action("Add Next", "album-next")],
+        first: [action("Play Now", "first-play")],
+        selected: [action("Play Now", "play"), action("Add to Queue", "queue"), action("Add Next", "next")],
+      },
+    },
+  );
+  const input = { zoneId: "z1", itemKey: encodeLocator({ q: "album", g: 0, i: 0, t: 1 }) };
+
+  await svc.playNow(input);
+  await svc.playNow({ ...input, addToQueue: true });
+  await svc.playNow({ ...input, addNext: true });
+
+  assert.deepEqual(browse.invocations.map(({ itemKey }) => itemKey), ["play", "queue", "next"]);
+});
+
+test("playback skips continuation actions when Roon offers only actions from here", async () => {
+  const { svc, browse } = build(
+    {
+      first: [action("Play Now", "play")],
+      track: [action("Play From Here", "play-rest"), action("Add Next From Here", "next-rest"),
+        action("Queue From Here", "queue-rest")],
+    },
+    ["play", "play-rest", "next-rest", "queue-rest"],
+  );
+  const input = { zoneId: "z1", itemKey: loc("track") };
+
+  await assert.rejects(svc.playNow(input), /No play action/);
+  await assert.rejects(svc.playNow({ ...input, addNext: true }), /No queue action/);
+  await assert.rejects(svc.playNow({ ...input, addToQueue: true }), /No queue action/);
+  const result = await svc.enqueueAndPlay({ zoneId: "z1", itemKeys: [loc("first"), input.itemKey] });
+
+  assert.equal(result.queued, 1);
+  assert.equal(result.skipped[0]?.itemKey, input.itemKey);
+  assert.deepEqual(browse.invocations.map(({ itemKey }) => itemKey), ["play"]);
+});
+
 test("an album behind a versions page (lone list item) is drilled to Play Album", async () => {
   // Mirrors the real search shape for an album: opening the candidate lands on
   // a pass-through page whose only item is the album version (hint "list");

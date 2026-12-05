@@ -242,6 +242,7 @@ export class RoonMcpServer {
           "whatever was queued. Pass addToQueue: true to append it to the existing " +
           "queue instead (e.g. \"add this album to the queue\", \"queue up Tycho\"). " +
           "Pass an itemKey from a recent search_music (or get_tracks_for) result — " +
+          "for an individual song, pass the track's key, including when you find it by expanding an album. " +
           "item keys are session-scoped, so use a fresh one. zoneId is optional: omit " +
           "it to use ROON_DEFAULT_ZONE, or fall back to the only zone / an \"Office\" " +
           "zone / the currently-playing zone; if it still can't decide it returns " +
@@ -315,6 +316,7 @@ export class RoonMcpServer {
           "queue: the first playable item starts immediately (Play Now), the rest " +
           "are appended in order. Pass itemKeys from recent get_tracks_for / " +
           "search_music results (use them promptly — they are session-scoped). " +
+          "For song playlists and mixes, pass individual track keys. Album and artist keys play the full selection. " +
           "zoneId is optional (omit to use the default zone; see play_now). " +
           "Optionally shuffle. Returns a PlaybackResult with queued/skipped counts " +
           "so you can backfill skipped items.",

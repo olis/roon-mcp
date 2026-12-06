@@ -62,6 +62,12 @@ export class RoonMcpServer {
       inputSchema:{zoneId:z.string().min(1).max(150),coreId:z.string().min(1).max(150),libraryAlbumId:z.string().min(1).max(150),album:z.string().min(1).max(1000),roonAlbumId:z.string().max(150),roonReleaseId:z.string().max(150)},
       annotations:{readOnlyHint:false,destructiveHint:false},
     },handle(({zoneId,...expected})=>this.libraryControls.playDiscoveredAlbum(zoneId,expected)));
+    this.server.registerTool("get_waveform", {
+      title: "Read the current track waveform",
+      description: "Read Roon's analyzed waveform and playback position for the selected zone.",
+      inputSchema: { zoneId: z.string().min(1).max(150) },
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    }, handle(({zoneId}) => this.libraryControls.waveform(zoneId)));
     this.server.registerTool("get_release_date", {
       title:"Get Roon original release date",
       description:"Read original album release date and edition release date for the exact current recording through Roon's internal protocol. Dates have album scope; originalReleaseYear is null for compilations and missing original dates. Does not change playback or library data.",

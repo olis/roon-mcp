@@ -1,6 +1,7 @@
 import {replaceUpcoming} from './QueueReplacement.js';
 import type {PlaybackResult} from './types.js';
 import {releaseMetadata} from './ReleaseDate.js';
+import {readWaveformLists} from './Waveform.js';
 import type {ObjectGraph,RoonObject} from 'roon-library-controls/dist/src/graph.js';
 import { RoonLibraryClient, type TrackInfo } from "roon-library-controls";
 import { changeFavorite, resolvedFavorite } from "./FavoriteControl.js";
@@ -16,6 +17,8 @@ class CurrentTrackMismatchError extends Error {}
 /** Optional internal-protocol adapter, confined to the already paired Core. */
 export class LibraryControlService {
   private client?: RoonLibraryClient;
+  private waveformForZone?: ReturnType<typeof readWaveformLists>;
+  private readonly lastWaveforms = new Map<string, { trackId: string; signature: string }>();
   private identity = "";
   private connectedAt = 0;
   private lastResync = 0;
@@ -23,7 +26,7 @@ export class LibraryControlService {
   private retryAfter = 0;
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private readonly roon: RoonClient, private readonly transport: TransportService) {}
-  close() { const client = this.client; this.client = undefined; client?.close(); this.removability.clear(); }
+  close() { const client = this.client; this.client = undefined; this.waveformForZone = undefined; client?.close(); this.removability.clear(); }
   albumStatus(zoneId:string) {
     return this.exclusive(async()=>{
       const client=await this.connection(),track=await this.current(client,zoneId);
@@ -71,7 +74,7 @@ export class LibraryControlService {
     const host = (core as unknown as { moo?: { transport?: { host?: string } } }).moo?.transport?.host;
     if (!host) throw new Error("Paired Core address unavailable.");
     const identity = core.core_id + ":" + host;
-    if (identity !== this.identity) { this.close(); this.retryAfter = 0; this.identity = identity; }
+    if (identity !== this.identity) { this.close(); this.lastWaveforms.clear(); this.retryAfter = 0; this.identity = identity; }
     if (Date.now() < this.retryAfter) throw new Error("Library connection unavailable. Retrying later.");
     if (this.client?.connected && (this.client.objectCount > 20000 || Date.now() - this.connectedAt > 86400000)) this.close();
     if (!this.client?.connected) {
@@ -79,7 +82,13 @@ export class LibraryControlService {
       const client = new RoonLibraryClient({ host, coreId: core.core_id, requestTimeoutMs:8000, confirmTimeoutMs:8000 });
       this.client = client;
       client.on("disconnected", () => { if (this.client === client) this.retryAfter = Date.now() + 300000; });
-      try { await client.connect(); this.connectedAt = Date.now(); }
+      try {
+        // connect() constructs the graph synchronously before opening the socket.
+        const connecting = client.connect();
+        this.waveformForZone = readWaveformLists((client as unknown as {graph:ObjectGraph}).graph);
+        await connecting;
+        this.connectedAt = Date.now();
+      }
       catch (error) { this.close(); this.retryAfter = Date.now() + 300000; throw error; }
     }
     return this.client!;
@@ -108,6 +117,40 @@ export class LibraryControlService {
       this.removability.set(key,capability);
     }
     return {...result,canRemove:capability.canRemove,...(capability.removeReason?{removeReason:capability.removeReason}:{})};
+  }
+  waveform(zoneId: string) {
+    return this.exclusive(async () => {
+      const now = await this.transport.getNowPlaying(zoneId);
+      const playback = {
+        zoneId: now.zoneId, room: now.displayName, state: now.state,
+        title: now.title, artist: now.artist, album: now.album,
+        imageKey: now.imageKey, isLiveStream: now.isLiveStream,
+        lengthSec: now.lengthSec, seekPositionSec: now.seekPositionSec,
+      };
+      if (!now.title || now.state === 'stopped') return { ...playback, status: 'empty' };
+      if (now.isLiveStream) return { ...playback, status: 'live' };
+      if (!now.lengthSec || now.state === 'loading') return { ...playback, status: 'waiting' };
+
+      const client = await this.connection();
+      const internal = client as unknown as { zoneObject(id: string): RoonObject | undefined };
+      const track = client.trackForZone(now.zoneId);
+      const bins = this.waveformForZone?.(internal.zoneObject(now.zoneId));
+      if (!track?.trackId || !same(track.title, now.title) || !same(track.album?.title, now.album) || !bins) {
+        return { ...playback, status: 'waiting' };
+      }
+
+      // Roon can temporarily retain the previous track's list after changing tracks.
+      const signature = bins.join(',');
+      const previous = this.lastWaveforms.get(now.zoneId);
+      if (previous && previous.trackId !== track.trackId && previous.signature === signature) {
+        return { ...playback, status: 'waiting' };
+      }
+      if (!previous && this.lastWaveforms.size >= 64) {
+        this.lastWaveforms.delete(this.lastWaveforms.keys().next().value!);
+      }
+      this.lastWaveforms.set(now.zoneId, { trackId: track.trackId, signature });
+      return { ...playback, status: 'ready', bins };
+    });
   }
   releaseDate(zoneId:string) {
     return this.exclusive(async()=>{

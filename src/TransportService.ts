@@ -355,14 +355,14 @@ export class TransportService {
    * Returns 1-based positions plus the `queueItemId` each entry needs for
    * `playFromHere`.
    */
-  async getQueue(zoneId: string | undefined, limit = 25): Promise<GetQueueResult> {
+  async getQueue(zoneId: string | undefined, limit = 25, all = false): Promise<GetQueueResult> {
     if (!Number.isInteger(limit) || limit < 1) {
       throw new RoonMcpError("BROWSE_FAILED", `limit must be a positive integer (got ${limit}).`);
     }
     const { targetId } = await this.zones.resolveTarget(zoneId);
     const transport = this.requireTransport("subscribe_queue", "Queue read-back is");
 
-    const items = await this.logger.call(
+    const readSnapshot = (limit: number) => this.logger.call(
       "subscribe_queue",
       { zoneId: targetId, limit },
       () =>
@@ -398,6 +398,13 @@ export class TransportService {
       (queue) => ({ items: queue.length }),
     );
 
+    let items = await readSnapshot(limit);
+    // A full snapshot can mean either an exact fit or a truncated queue.
+    // Ask for a larger snapshot until Roon returns fewer items than requested.
+    while (all && items.length === limit) {
+      limit *= 2;
+      items = await readSnapshot(limit);
+    }
     const entries = items.map(mapQueueItem);
     return {
       zoneId: targetId,

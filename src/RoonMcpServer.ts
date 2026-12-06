@@ -646,9 +646,10 @@ export class RoonMcpServer {
             .max(500)
             .optional()
             .describe("Max queue entries to return (default 25)."),
+          all: z.boolean().optional().describe("Retrieve the complete queue, using limit as the initial snapshot size."),
         },
       },
-      handle((args) => this.transport.getQueue(args.zoneId, args.limit ?? 25)),
+      handle((args) => this.transport.getQueue(args.zoneId, args.limit ?? (args.all ? 500 : 25), args.all)),
     );
 
     this.server.registerTool(

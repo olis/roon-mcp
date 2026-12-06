@@ -163,7 +163,7 @@ function serviceWith(zones: RoonApiZone[], defaultZone?: string, opts: HarnessOp
         cb: (response: string, body: { items?: RoonQueueItem[] }) => void,
       ) => {
         queueSubCalls.push({ zone: zoneOrOutput, limit: maxItemCount });
-        cb("Subscribed", { items: opts.queueItems ?? [] });
+        cb("Subscribed", { items: opts.queueItems?.slice(0, maxItemCount) ?? [] });
         return { unsubscribe: () => unsubscribes++ };
       },
       play_from_here: (
@@ -776,6 +776,18 @@ test("getQueue maps the snapshot to 1-based entries and unsubscribes immediately
     },
   ]);
   assert.equal(out.message, undefined);
+});
+
+test("getQueue retrieves the complete snapshot beyond the default tool ceiling", async () => {
+  const items = Array.from({ length: 1_000 }, (_, i) => ({ queue_item_id: i + 1 }));
+  const { svc, queueSubCalls, unsubscribeCount } = serviceWith(
+    [zone({ zone_id: "z1" })], undefined, { queueItems: items },
+  );
+  const out = await svc.getQueue("z1", 500, true);
+
+  assert.deepEqual(queueSubCalls.map(request => request.limit), [500, 1000, 2000]);
+  assert.equal(unsubscribeCount(), 3);
+  assert.deepEqual(out.entries.map(entry => entry.queueItemId), items.map(item => item.queue_item_id));
 });
 
 test("getQueue reports an empty queue with a message", async () => {

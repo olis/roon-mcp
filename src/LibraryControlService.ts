@@ -1,5 +1,5 @@
 import {replaceUpcoming} from './QueueReplacement.js';
-import type {PlaybackResult} from './types.js';
+import {RoonMcpError,type PlaybackResult} from './types.js';
 import {releaseMetadata} from './ReleaseDate.js';
 import {readWaveformLists} from './Waveform.js';
 import type {ObjectGraph,RoonObject} from 'roon-library-controls/dist/src/graph.js';
@@ -53,15 +53,16 @@ export class LibraryControlService {
       // Room transfers and regrouping can leave a long-lived remoting graph stale.
       this.close();
       const client=await this.connection();this.checkProfile(client);
-      if(expected.coreId!==this.identity.split(':')[0])throw Error('This album belongs to a different Roon Core.');
+      if(expected.coreId!==this.identity.split(':')[0])throw new RoonMcpError('ALBUM_EDITION_UNAVAILABLE','This album belongs to a different Roon Core.');
       const album=await resolveAlbum(client,expected);this.checkProfile(client);
-      return playAlbum(client,zoneId,album,()=>this.transport.getNowPlaying(zoneId));
+      const identity = {...expected,roonReleaseId:expected.roonReleaseId || albumMetadata(album).roonReleaseId};
+      return playAlbum(client,zoneId,album,()=>this.transport.getNowPlaying(zoneId),identity);
     });
   }
   discoveredAlbum(expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {
     return this.exclusive(async()=>{
       const client=await this.connection();this.checkProfile(client);
-      if(expected.coreId!==this.identity.split(':')[0])throw Error('This album belongs to a different Roon Core.');
+      if(expected.coreId!==this.identity.split(':')[0])throw new RoonMcpError('ALBUM_EDITION_UNAVAILABLE','This album belongs to a different Roon Core.');
       return {coreId:expected.coreId,...albumMetadata(await resolveAlbum(client,expected))};
     });
   }

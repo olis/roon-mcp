@@ -74,6 +74,14 @@ test('same-titled editions resolve by saved identity, never by title search',asy
  for(const changes of [{libraryAlbumId:'201'},{album:'Other'},{roonReleaseId:'601'},{roonAlbumId:'501'}])await assert.rejects(resolveAlbum(f.client,{...f.expected,...changes}));
  assert.equal(f.calls.filter(c=>c.signature.includes('PlayAlbums')).length,0);
 });
+test('the same library album can resolve and play when its lookup omits the saved release ID',async()=>{
+ const f=fixture(2);
+ delete f.album.fields['AlbumLite::RoonReleaseId'];
+ assert.equal(await resolveAlbum(f.client,f.expected),f.album);
+ assert.equal((await playAlbum(f.client,'room',f.album,f.readPlayback,f.expected)).ok,true);
+ f.album.fields['AlbumLite::RoonAlbumId']='';
+ await assert.rejects(resolveAlbum(f.client,{...f.expected,roonAlbumId:''}),/no longer matches/);
+});
 test('invalid saved ids and unavailable rooms do not submit playback',async()=>{
  const f=fixture(2);await assert.rejects(resolveAlbum(f.client,{...f.expected,libraryAlbumId:'../200'}));await assert.rejects(playAlbum(f.client,'other',f.album,f.readPlayback));assert.equal(f.calls.length,0);
 });

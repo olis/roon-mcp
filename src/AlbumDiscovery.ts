@@ -3,7 +3,7 @@ import type {RoonLibraryClient} from 'roon-library-controls';
 import {Arg,buildArgs} from 'roon-library-controls/dist/src/args.js';
 import {field,PropertyType,type ObjectGraph,type RoonObject} from 'roon-library-controls/dist/src/graph.js';
 import type {RemotingClient} from 'roon-library-controls/dist/src/remoting.js';
-import type {NowPlayingInfo} from './types.js';
+import {RoonMcpError,type NowPlayingInfo} from './types.js';
 
 type Internal={graph:ObjectGraph;remoting:RemotingClient;trackObject(zone:string):RoonObject|undefined;zoneObject(zone:string):RoonObject|undefined;serviceOid(name:string):bigint|undefined;profileObject():RoonObject|undefined;profileSooid():Buffer|undefined};
 const ADD='Sooloos.Broker.Api.Library::AddToLibrary(Sooloos.Broker.Api.Profile, Sooloos.Broker.Api.AlbumBase)';
@@ -67,26 +67,35 @@ export async function ensureAlbum(client:RoonLibraryClient,zone:string,check:()=
  }while(Date.now()<deadline);
  throw Error('Roon did not confirm adding the complete album. Check its library before trying again.');
 }
-export async function resolveAlbum(client:RoonLibraryClient,expected:{libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}){
+type AlbumIdentity = Pick<ReturnType<typeof albumMetadata>,
+ 'libraryAlbumId'|'album'|'roonAlbumId'|'roonReleaseId'>;
+
+function matchesSavedAlbum(actual:AlbumIdentity,expected:AlbumIdentity){
+ if(actual.libraryAlbumId!==expected.libraryAlbumId||actual.album!==expected.album||actual.roonAlbumId!==expected.roonAlbumId)return false;
+ // The saved library object can omit the release ID carried by the streaming album.
+ if(actual.roonReleaseId===expected.roonReleaseId)return true;
+ return expected.roonAlbumId!==''&&(!actual.roonReleaseId||!expected.roonReleaseId);
+}
+
+export async function resolveAlbum(client:RoonLibraryClient,expected:AlbumIdentity){
  if(!/^[1-9]\d{0,19}$/.test(expected.libraryAlbumId))throw Error('Invalid saved album identity.');
  const internal=client as unknown as Internal,library=internal.serviceOid('Library');
  if(library===undefined)throw Error('Roon library is unavailable.');
  const result=await internal.remoting.callMethod(library,GET,buildArgs([Arg.long(BigInt(expected.libraryAlbumId))]));
  const album=result.success?internal.graph.deref(internal.graph.decodeReturnValue(result.payload)):undefined;
- if(!album||!album.typeName.endsWith('.AlbumLite'))throw Error('This discovered album is no longer available in Roon.');
- const actual=albumMetadata(album);
- if(actual.libraryAlbumId!==expected.libraryAlbumId||actual.album!==expected.album||actual.roonAlbumId!==expected.roonAlbumId||actual.roonReleaseId!==expected.roonReleaseId)throw Error('The saved album edition no longer matches Roon. Discover it again.');
+ if(!album||!album.typeName.endsWith('.AlbumLite'))throw new RoonMcpError('ALBUM_EDITION_UNAVAILABLE','This discovered album is no longer available in Roon.');
+ if(!matchesSavedAlbum(albumMetadata(album),expected))throw new RoonMcpError('ALBUM_EDITION_UNAVAILABLE','The saved album edition no longer matches Roon. Discover it again.');
  return album;
 }
 export async function playAlbum(
  client:RoonLibraryClient,zone:string,album:RoonObject,
  readPlayback:()=>Promise<Pick<NowPlayingInfo,'state'|'title'>>,
+ expected:AlbumIdentity=albumMetadata(album),
 ){
  const internal=client as unknown as Internal,target=internal.zoneObject(zone),transport=internal.serviceOid('Transport'),profile=internal.profileSooid();
  if(!target||transport===undefined||!profile)throw Error('The selected Roon room is unavailable.');
  const nowPlayingId=()=>id(field(internal.graph.deref(field(internal.zoneObject(zone),'NowPlaying')),'TransportItemId'));
  const previousItem=nowPlayingId();
- const expected=albumMetadata(album);
  const type='Sooloos.Broker.Api.PlayParameters';
  const parameters=internal.remoting.struct(type,[
   {name:'Sooloos.Broker.Api.PlayPriority '+type+'::Priority',propType:PropertyType.Enum,value:buildArgs([Arg.enum(0)])},
@@ -109,7 +118,7 @@ export async function playAlbum(
   const playingAlbum=internal.graph.deref(field(track,'Album'));
   if(item&&item!==previousItem&&playingAlbum){
    const current=albumMetadata(playingAlbum);
-   if(current.libraryAlbumId===expected.libraryAlbumId&&current.roonAlbumId===expected.roonAlbumId&&current.roonReleaseId===expected.roonReleaseId){
+   if(matchesSavedAlbum(current,expected)){
     const playback=await readPlayback();
     const title=String(field(track,'Title')||'');
     if(playback.state==='playing'&&playback.title?.normalize('NFKC')===title.normalize('NFKC')&&nowPlayingId()===item){

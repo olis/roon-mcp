@@ -209,6 +209,7 @@ export type RoonMcpErrorCode =
   | "NO_PLAY_ACTION"
   | "ACTION_FAILED"
   | "EXPORT_PATH_REFUSED"
+  | "ALBUM_EDITION_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
 export class RoonMcpError extends Error {

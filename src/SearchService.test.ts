@@ -167,6 +167,16 @@ test("a type filter collects only the matching category", async () => {
   assert.ok(out.candidates.every((c) => c.type === "artist"));
 });
 
+test("album candidates preserve the Roon cover image key", async () => {
+  const svc = buildService([{
+    ...ALBUMS,
+    items: [{ ...item("Dive", "al:dive"), image_key: "cover:dive" }, item("No Cover", "al:bare")],
+  }]);
+  const out = await svc.searchMusic({ query: "Dive", type: "album" });
+  assert.equal(out.candidates.find(({ title }) => title === "Dive")?.imageKey, "cover:dive");
+  assert.equal(out.candidates.find(({ title }) => title === "No Cover")?.imageKey, undefined);
+});
+
 test("a typed search with no matching items broadens to all categories", async () => {
   // No Playlists group at all → typed selection is empty → broaden.
   const svc = buildService([ARTISTS, ALBUMS, GENRES]);

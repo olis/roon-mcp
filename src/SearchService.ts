@@ -332,6 +332,7 @@ export class SearchService {
             score: 0,
             available: true,
             sourceGroup: cleanGroupTitle(group.title),
+            ...(type === "album" && item.image_key ? { imageKey: item.image_key } : {}),
           });
         });
         // item_keys are level-scoped: pop back to the group list before the

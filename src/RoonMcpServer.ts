@@ -57,6 +57,12 @@ export class RoonMcpServer {
       inputSchema:{zoneId:z.string().min(1).max(150),trackId:z.string().min(1).max(150),title:z.string().min(1).max(1000),album:z.string().min(1).max(1000),albumId:z.string().min(1).max(150)},
       annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
     },handle(({zoneId,...expected})=>this.libraryControls.addAlbum(zoneId,expected)));
+    this.server.registerTool('set_current_album_listen_later', {
+      title: 'Save or unsave the current album in Roon Listen Later',
+      description: 'Changes Listen Later for the verified album edition in Oliver’s profile.',
+      inputSchema: {zoneId: z.string().min(1).max(150), trackId: z.string().min(1).max(150), title: z.string().min(1).max(1000), album: z.string().min(1).max(1000), albumId: z.string().min(1).max(150), listenLater: z.boolean()},
+      annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: true},
+    }, handle(({zoneId, listenLater, ...expected}) => this.libraryControls.albumListenLater(zoneId, expected, listenLater)));
     this.server.registerTool('play_discovered_album',{
       title:'Play an exact saved album edition',description:'Start the saved library album in its original order in the explicit room. Checks Core and album edition identity. Replaces playback; does not add discoveries or change library membership.',
       inputSchema:{zoneId:z.string().min(1).max(150),coreId:z.string().min(1).max(150),libraryAlbumId:z.string().min(1).max(150),album:z.string().min(1).max(1000),roonAlbumId:z.string().max(150),roonReleaseId:z.string().max(150)},

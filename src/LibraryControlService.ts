@@ -9,7 +9,7 @@ import { prepareRemoval } from "./LibraryRemoval.js";
 import { RoonClient } from "./RoonClient.js";
 import { TransportService } from "./TransportService.js";
 
-import {readListenLater,changeListenLater} from './ListenLaterControl.js';
+import {readListenLater,changeListenLater,readListenLaterTarget,changeAlbumListenLater} from './ListenLaterControl.js';
 import {currentAlbum,albumMetadata,albumLibraryStatus,ensureAlbum,resolveAlbum,playAlbum} from './AlbumDiscovery.js';
 
 class CurrentTrackMismatchError extends Error {}
@@ -31,7 +31,7 @@ export class LibraryControlService {
     return this.exclusive(async()=>{
       const client=await this.connection(),track=await this.current(client,zoneId);
       const album=currentAlbum(client,zoneId);
-      return {zoneId,trackId:track.trackId,title:track.title,coreId:this.identity.split(':')[0],...albumMetadata(album),...await albumLibraryStatus(client,album)};
+      return {zoneId,trackId:track.trackId,title:track.title,coreId:this.identity.split(':')[0],...albumMetadata(album),...readListenLaterTarget(client,album),...await albumLibraryStatus(client,album)};
     });
   }
   addAlbum(zoneId:string,expected:{trackId:string;title:string;album:string;albumId:string}) {
@@ -46,6 +46,27 @@ export class LibraryControlService {
       check();
       const album=await ensureAlbum(client,zoneId,check);
       return {zoneId,coreId:this.identity.split(':')[0],...album,albumInLibrary:true};
+    });
+  }
+  albumListenLater(zoneId: string, expected: {trackId: string; title: string; album: string; albumId: string}, saved: boolean) {
+    return this.exclusive(async () => {
+      const current = async (client: RoonLibraryClient) => {
+        validateExpected(await this.current(client, zoneId), expected);
+        const album = currentAlbum(client, zoneId);
+        if (albumMetadata(album).albumId !== expected.albumId) throw Error('The album edition changed. Try again.');
+        return album;
+      };
+      const client = await this.connection();
+      const album = await current(client);
+      if (readListenLaterTarget(client, album).listenLater !== saved) {
+        await changeAlbumListenLater(client, album, saved, () => current(client));
+        this.close();
+        const fresh = await this.connection();
+        if (readListenLaterTarget(fresh, await current(fresh)).listenLater !== saved) {
+          throw Error('Roon did not confirm the album Listen Later change.');
+        }
+      }
+      return {zoneId, albumId: expected.albumId, listenLater: saved};
     });
   }
   playDiscoveredAlbum(zoneId:string,expected:{coreId:string;libraryAlbumId:string;album:string;roonAlbumId:string;roonReleaseId:string}) {
@@ -135,13 +156,13 @@ export class LibraryControlService {
       const client = await this.connection();
       const internal = client as unknown as { zoneObject(id: string): RoonObject | undefined };
       const track = client.trackForZone(now.zoneId);
-      const bins = this.waveformForZone?.(internal.zoneObject(now.zoneId));
-      if (!track?.trackId || !same(track.title, now.title) || !same(track.album?.title, now.album) || !bins) {
+      const channelBins = this.waveformForZone?.(internal.zoneObject(now.zoneId));
+      if (!track?.trackId || !same(track.title, now.title) || !same(track.album?.title, now.album) || !channelBins) {
         return { ...playback, status: 'waiting' };
       }
 
       // Roon can temporarily retain the previous track's list after changing tracks.
-      const signature = bins.join(',');
+      const signature = JSON.stringify(channelBins);
       const previous = this.lastWaveforms.get(now.zoneId);
       if (previous && previous.trackId !== track.trackId && previous.signature === signature) {
         return { ...playback, status: 'waiting' };
@@ -150,7 +171,9 @@ export class LibraryControlService {
         this.lastWaveforms.delete(this.lastWaveforms.keys().next().value!);
       }
       this.lastWaveforms.set(now.zoneId, { trackId: track.trackId, signature });
-      return { ...playback, status: 'ready', bins };
+      // Keep aggregate bins for clients that predate the two-value display.
+      const bins = channelBins.map(([first, second]) => Math.max(first, second));
+      return { ...playback, status: 'ready', bins, channelBins };
     });
   }
   releaseDate(zoneId:string) {

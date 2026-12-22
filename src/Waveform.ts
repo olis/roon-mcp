@@ -8,7 +8,7 @@ import { BinaryReader } from 'roon-library-controls/dist/src/wire.js';
  * Keep the decoded samples alongside the graph without changing its other lists.
  */
 export function readWaveformLists(graph: ObjectGraph) {
-  const lists = new Map<bigint, number[]>();
+  const lists = new Map<bigint, [number, number][]>();
   const ingest = graph.ingest.bind(graph);
   graph.ingest = frame => {
     if (!frame.isResponse && (frame.cmd === Push.PUSHOBJ || frame.cmd === Push.UPDATEOBJ)) {
@@ -23,9 +23,9 @@ export function readWaveformLists(graph: ObjectGraph) {
           const values = Array.from({ length: count }, () => reader.integer());
           if (reader.remaining || !values.every(value => value >= 0 && value <= 255)) return true;
           if (lists.size >= 128) lists.delete(lists.keys().next().value!);
-          const bins = Array.from({ length: count / 2 }, (_, index) =>
-            Math.max(values[2 * index]!, values[2 * index + 1]!));
-          if (bins.some(value => value > 0)) lists.set(id, bins);
+          const pairs = Array.from({ length: count / 2 }, (_, index): [number, number] =>
+            [values[2 * index]!, values[2 * index + 1]!]);
+          if (values.some(value => value > 0)) lists.set(id, pairs);
           return true;
         }
       } catch {

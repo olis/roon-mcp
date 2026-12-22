@@ -5,7 +5,7 @@ import { ObjectGraph, type RoonObject } from 'roon-library-controls/dist/src/gra
 import { BinaryWriter } from 'roon-library-controls/dist/src/wire.js';
 import { readWaveformLists } from './Waveform.js';
 
-test('waveform lists preserve 0 and 1 while combining amplitude pairs', () => {
+test('waveform lists preserve both amplitudes in order, including 0 and 1', () => {
   const graph = new ObjectGraph();
   graph.types.set(1, { id: 1, name: 'Sooloos.Broker.Api.DataList<int>', members: [] });
   const forZone = readWaveformLists(graph);
@@ -16,7 +16,7 @@ test('waveform lists preserve 0 and 1 while combining amplitude pairs', () => {
     return graph.ingest({ isResponse: false, cmd, rid: null, isFinal: true, body: writer.toBuffer() });
   }
   assert.equal(push(Push.PUSHOBJ, [0, 0, 0, 1, 200, 125]), true);
-  assert.deepEqual(forZone(zone), [0, 1, 200]);
+  assert.deepEqual(forZone(zone), [[0, 0], [0, 1], [200, 125]]);
   assert.equal(push(Push.UPDATEOBJ, [0, 0]), true);
   assert.equal(forZone(zone), undefined);
   assert.equal(push(Push.UPDATEOBJ, [2, 256]), true);
